@@ -1231,6 +1231,17 @@ const App: React.FC = () => {
                 showOrthoPhoto={showOrthoPhoto}
                 setShowOrthoPhoto={setShowOrthoPhoto}
                 dxfDrawing={dxfDrawing}
+                onAddPoint={(point) => {
+                  setPoints((prev) => [...prev, point]);
+                }}
+                onRemovePoint={(pointNumber) => {
+                  setPoints((prev) => {
+                    const idx = [...prev].reverse().findIndex((p) => p.pointNumber === pointNumber);
+                    if (idx === -1) return prev;
+                    const removeIndex = prev.length - 1 - idx;
+                    return prev.filter((_, i) => i !== removeIndex);
+                  });
+                }}
               />
             )}
             {activeTab === 'export' && (

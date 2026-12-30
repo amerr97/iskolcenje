@@ -1,7 +1,7 @@
 
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { DxfEntityData, DxfDrawingData, MbtilesSourceData, OrthoPhotoData, PointData, StationData, TileSourceData } from '../types';
-import { ChevronDown, Layers, Maximize, Ruler, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronDown, Layers, Maximize, Ruler, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { fromBlob, GeoTIFF } from 'geotiff';
 import proj4 from 'proj4';
 import { Capacitor } from '@capacitor/core';
@@ -22,7 +22,41 @@ interface SketchTabProps {
   showOrthoPhoto: boolean;
   setShowOrthoPhoto: (show: boolean) => void;
   dxfDrawing: DxfDrawingData | null;
+  onAddPoint?: (point: PointData) => void;
+  onRemovePoint?: (pointNumber: string) => void;
 }
+
+type OsnapType = 'endpoint' | 'midpoint' | 'center';
+
+type OsnapCandidate = {
+  y: number;
+  x: number;
+  type: OsnapType;
+};
+
+type OsnapSettings = {
+  endpoint: boolean;
+  midpoint: boolean;
+  center: boolean;
+};
+
+const getNextDetailPointNumber = (existingPoints: PointData[]): string => {
+  let maxIndex = 0;
+  existingPoints.forEach((p) => {
+    const match = p.pointNumber.trim().match(/^(\d+)D$/i);
+    if (match) {
+      const value = Number.parseInt(match[1], 10);
+      if (Number.isFinite(value) && value > maxIndex) maxIndex = value;
+    }
+  });
+  return `${maxIndex + 1}D`;
+};
+
+const OSNAP_LABELS: Record<OsnapType, string> = {
+  endpoint: 'Kraj/Ugao',
+  midpoint: 'Sredina',
+  center: 'Centar',
+};
 
 type OrthoTile = {
   key: string;
@@ -76,6 +110,8 @@ const SketchTab: React.FC<SketchTabProps> = ({
   showOrthoPhoto,
   setShowOrthoPhoto,
   dxfDrawing,
+  onAddPoint,
+  onRemovePoint,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const orthoImageRef = useRef<HTMLImageElement | null>(null);
@@ -105,6 +141,15 @@ const SketchTab: React.FC<SketchTabProps> = ({
   const [isMeasureMode, setIsMeasureMode] = useState(false);
   const [measurePointA, setMeasurePointA] = useState<PointData | null>(null);
   const [measurePointB, setMeasurePointB] = useState<PointData | null>(null);
+  const [isStakeoutPickMode, setIsStakeoutPickMode] = useState(false);
+  const [osnapSettings, setOsnapSettings] = useState<OsnapSettings>({
+    endpoint: true,
+    midpoint: true,
+    center: true,
+  });
+  const [hoveredSnap, setHoveredSnap] = useState<OsnapCandidate | null>(null);
+  const [addedStakeoutNumbers, setAddedStakeoutNumbers] = useState<string[]>([]);
+  const [stakeoutFeedback, setStakeoutFeedback] = useState<string | null>(null);
   const [showDxfOverlay, setShowDxfOverlay] = useState(true);
   const [isDxfLayersOpen, setIsDxfLayersOpen] = useState(false);
   const [dxfLayerVisibility, setDxfLayerVisibility] = useState<Record<string, boolean>>({});
@@ -121,8 +166,11 @@ const SketchTab: React.FC<SketchTabProps> = ({
   
   const isDragging = useRef(false);
   const lastPos = useRef({ x: 0, y: 0 });
+  const pointerDownPos = useRef({ x: 0, y: 0 });
+  const didDragRef = useRef(false);
   const pinchStartDistance = useRef<number | null>(null);
   const previousVisibleDataCount = useRef(0);
+  const feedbackTimerRef = useRef<number | null>(null);
 
   const ya = parseFloat(station.ya);
   const xa = parseFloat(station.xa);
@@ -997,7 +1045,55 @@ const SketchTab: React.FC<SketchTabProps> = ({
       drawMeasureSnapMarker(measurePointB, 'B');
     }
 
-  }, [points, basePoints, station, offset, zoom, getBounds, ya, xa, yb, xb, yc, xc, orthoPhoto, tileSource, tileFiles, mbtilesSource, getMbtilesTile, showOrthoPhoto, requestOrthoTiles, tileVersion, showGoogleSatellite, showOrtofoto26, pointColor, pointSize, showBaseLayer, basePointColor, measurePointA, measurePointB, dxfDrawing, showDxfOverlay, dxfLayerVisibility]);
+    if (isStakeoutPickMode && hoveredSnap) {
+      const pos = toScreen(hoveredSnap.y, hoveredSnap.x);
+      const nextLabel = getNextDetailPointNumber(points);
+      ctx.save();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = hoveredSnap.type === 'midpoint' ? '#d97706' : hoveredSnap.type === 'center' ? '#0891b2' : '#059669';
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+
+      if (hoveredSnap.type === 'endpoint') {
+        const s = 12;
+        ctx.fillRect(pos.x - s / 2, pos.y - s / 2, s, s);
+        ctx.strokeRect(pos.x - s / 2, pos.y - s / 2, s, s);
+      } else if (hoveredSnap.type === 'midpoint') {
+        const r = 8;
+        ctx.beginPath();
+        ctx.moveTo(pos.x, pos.y - r);
+        ctx.lineTo(pos.x + r, pos.y + r * 0.75);
+        ctx.lineTo(pos.x - r, pos.y + r * 0.75);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        const r = 7;
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(pos.x - r - 3, pos.y);
+        ctx.lineTo(pos.x + r + 3, pos.y);
+        ctx.moveTo(pos.x, pos.y - r - 3);
+        ctx.lineTo(pos.x, pos.y + r + 3);
+        ctx.stroke();
+      }
+
+      const tag = `${nextLabel} · ${OSNAP_LABELS[hoveredSnap.type]}`;
+      ctx.font = 'bold 11px system-ui, sans-serif';
+      const tw = ctx.measureText(tag).width;
+      const bx = pos.x + 12;
+      const by = pos.y - 22;
+      ctx.fillStyle = 'rgba(15,23,42,0.92)';
+      ctx.fillRect(bx, by, tw + 12, 20);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'left';
+      ctx.fillText(tag, bx + 6, by + 14);
+      ctx.restore();
+    }
+
+  }, [points, basePoints, station, offset, zoom, getBounds, ya, xa, yb, xb, yc, xc, orthoPhoto, tileSource, tileFiles, mbtilesSource, getMbtilesTile, showOrthoPhoto, requestOrthoTiles, tileVersion, showGoogleSatellite, showOrtofoto26, pointColor, pointSize, showBaseLayer, basePointColor, measurePointA, measurePointB, isStakeoutPickMode, hoveredSnap, dxfDrawing, showDxfOverlay, dxfLayerVisibility]);
 
   useEffect(() => {
     draw();
@@ -1005,6 +1101,93 @@ const SketchTab: React.FC<SketchTabProps> = ({
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, [draw]);
+
+  const showFeedback = useCallback((message: string) => {
+    setStakeoutFeedback(message);
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setStakeoutFeedback(null);
+      feedbackTimerRef.current = null;
+    }, 2200);
+  }, []);
+
+  useEffect(() => () => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+  }, []);
+
+  const findOsnapCandidate = useCallback((clientX: number, clientY: number, maxDistPx: number): OsnapCandidate | null => {
+    if (!dxfDrawing || !showDxfOverlay) return null;
+    const canvas = canvasRef.current;
+    const view = viewRef.current;
+    if (!canvas || !view) return null;
+
+    const rect = canvas.getBoundingClientRect();
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+    const finalScale = view.baseScale * view.zoom;
+
+    let best: OsnapCandidate | null = null;
+    let bestDist = maxDistPx;
+
+    const consider = (y: number, x: number, type: OsnapType) => {
+      const sx = view.width / 2 + view.offsetX + (y - view.centerX) * finalScale;
+      const sy = view.height / 2 + view.offsetY - (x - view.centerY) * finalScale;
+      const d = Math.hypot(sx - px, sy - py);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = { y, x, type };
+      }
+    };
+
+    for (const entity of dxfDrawing.entities) {
+      const visible = dxfLayerVisibility[entity.layer] ?? true;
+      if (!visible) continue;
+
+      if ((entity.type === 'LINE' || entity.type === 'LWPOLYLINE' || entity.type === 'POLYLINE') && entity.points && entity.points.length > 0) {
+        if (osnapSettings.endpoint) {
+          for (const pt of entity.points) {
+            consider(pt.y, pt.x, 'endpoint');
+          }
+        }
+        if (osnapSettings.midpoint && entity.points.length >= 2) {
+          const segCount = entity.closed ? entity.points.length : entity.points.length - 1;
+          for (let i = 0; i < segCount; i += 1) {
+            const a = entity.points[i];
+            const b = entity.points[(i + 1) % entity.points.length];
+            consider((a.y + b.y) / 2, (a.x + b.x) / 2, 'midpoint');
+          }
+        }
+      } else if (entity.type === 'POINT' && entity.points?.[0]) {
+        if (osnapSettings.endpoint) {
+          consider(entity.points[0].y, entity.points[0].x, 'endpoint');
+        }
+      } else if ((entity.type === 'CIRCLE' || entity.type === 'ARC') && entity.center) {
+        if (osnapSettings.center) {
+          consider(entity.center.y, entity.center.x, 'center');
+        }
+        if (entity.type === 'ARC' && entity.radius && osnapSettings.endpoint) {
+          const startRad = ((entity.startAngle ?? 0) * Math.PI) / 180;
+          const endRad = ((entity.endAngle ?? 360) * Math.PI) / 180;
+          consider(
+            entity.center.y + Math.cos(startRad) * entity.radius,
+            entity.center.x + Math.sin(startRad) * entity.radius,
+            'endpoint'
+          );
+          consider(
+            entity.center.y + Math.cos(endRad) * entity.radius,
+            entity.center.x + Math.sin(endRad) * entity.radius,
+            'endpoint'
+          );
+        }
+      }
+    }
+
+    return best;
+  }, [dxfDrawing, showDxfOverlay, dxfLayerVisibility, osnapSettings]);
 
   const onStart = (clientX: number, clientY: number, touchCount: number = 1) => {
     if (isMeasureMode) return;
@@ -1017,10 +1200,13 @@ const SketchTab: React.FC<SketchTabProps> = ({
       );
       pinchStartDistance.current = dist;
       isDragging.current = false; // Disable dragging if pinch is active
+      didDragRef.current = true;
     } else if (touchCount === 1) {
       // One finger for panning
       isDragging.current = true;
       lastPos.current = { x: clientX, y: clientY };
+      pointerDownPos.current = { x: clientX, y: clientY };
+      didDragRef.current = false;
       pinchStartDistance.current = null; // Disable pinch if only one finger
     }
   };
@@ -1036,17 +1222,76 @@ const SketchTab: React.FC<SketchTabProps> = ({
       const scaleFactor = currentDist / pinchStartDistance.current;
       setZoom(prev => Math.min(100, Math.max(0.01, prev * scaleFactor)));
       pinchStartDistance.current = currentDist; // Update for continuous pinch
-    } else if (touchCount === 1 && isDragging.current) {
+      didDragRef.current = true;
+      return;
+    }
+    if (touchCount === 1 && isDragging.current) {
       const dx = clientX - lastPos.current.x;
       const dy = clientY - lastPos.current.y;
+      if (Math.hypot(clientX - pointerDownPos.current.x, clientY - pointerDownPos.current.y) > 6) {
+        didDragRef.current = true;
+      }
       setOffset(prev => ({ x: prev.x + dx, y: prev.y + dy }));
       lastPos.current = { x: clientX, y: clientY };
+    }
+    if (isStakeoutPickMode && touchCount === 1 && !isDragging.current) {
+      setHoveredSnap(findOsnapCandidate(clientX, clientY, 28));
     }
   };
 
   const onEnd = () => {
     isDragging.current = false;
     pinchStartDistance.current = null;
+  };
+
+  const handleStakeoutPick = (clientX: number, clientY: number) => {
+    if (!isStakeoutPickMode || !onAddPoint) return;
+    if (didDragRef.current) {
+      didDragRef.current = false;
+      return;
+    }
+    if (!dxfDrawing || !showDxfOverlay) {
+      showFeedback('Učitajte DXF crtež da biste birali tačke.');
+      return;
+    }
+    const candidate = findOsnapCandidate(clientX, clientY, 34);
+    if (!candidate) {
+      showFeedback('Približite se uglu, sredini ili centru (OSNAP).');
+      return;
+    }
+    const existing = points.find(
+      (p) => Math.abs(p.y - candidate.y) < 1e-4 && Math.abs(p.x - candidate.x) < 1e-4
+    );
+    if (existing) {
+      showFeedback(`Tačka već postoji kao ${existing.pointNumber}.`);
+      return;
+    }
+    const nextLabel = getNextDetailPointNumber(points);
+    onAddPoint({
+      pointNumber: nextLabel,
+      y: candidate.y,
+      x: candidate.x,
+      z: 0,
+    });
+    setAddedStakeoutNumbers((prev) => [...prev, nextLabel]);
+    setHoveredSnap(null);
+    showFeedback(`Dodana ${nextLabel} (${OSNAP_LABELS[candidate.type]})`);
+  };
+
+  const handleUndoStakeoutPoint = () => {
+    if (addedStakeoutNumbers.length === 0 || !onRemovePoint) return;
+    const lastLabel = addedStakeoutNumbers[addedStakeoutNumbers.length - 1];
+    onRemovePoint(lastLabel);
+    setAddedStakeoutNumbers((prev) => prev.slice(0, -1));
+    showFeedback(`Uklonjena ${lastLabel}`);
+  };
+
+  const handleCanvasClick = (clientX: number, clientY: number) => {
+    if (isStakeoutPickMode) {
+      handleStakeoutPick(clientX, clientY);
+      return;
+    }
+    handleMeasurePick(clientX, clientY);
   };
 
   const handleMeasurePick = (clientX: number, clientY: number) => {
@@ -1087,6 +1332,8 @@ const SketchTab: React.FC<SketchTabProps> = ({
     setMeasurePointB(nearest);
   };
 
+  const nextDetailLabel = getNextDetailPointNumber(points);
+
   return (
     <div className="fixed inset-0 md:relative md:h-[calc(100vh-120px)] bg-white overflow-hidden flex flex-col animate-in fade-in duration-300">
       {/* Corner Toolbar — niže na mobitelu da ne bude uz header */}
@@ -1118,7 +1365,10 @@ const SketchTab: React.FC<SketchTabProps> = ({
             onClick={() => {
               setIsMeasureMode(prev => {
                 const next = !prev;
-                if (!next) {
+                if (next) {
+                  setIsStakeoutPickMode(false);
+                  setHoveredSnap(null);
+                } else {
                   setMeasurePointA(null);
                   setMeasurePointB(null);
                 }
@@ -1131,6 +1381,30 @@ const SketchTab: React.FC<SketchTabProps> = ({
             title="Mjerni alat"
           >
             <Ruler className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setIsStakeoutPickMode(prev => {
+                const next = !prev;
+                if (next) {
+                  setIsMeasureMode(false);
+                  setMeasurePointA(null);
+                  setMeasurePointB(null);
+                } else {
+                  setHoveredSnap(null);
+                }
+                return next;
+              });
+            }}
+            className={`mt-2 w-full py-2.5 px-2 rounded-xl shadow-md border flex items-center justify-center font-bold text-sm tracking-tight transition-all active:scale-90 ${
+              isStakeoutPickMode
+                ? 'bg-emerald-600 border-emerald-700 text-white'
+                : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+            }`}
+            title="IS – Iskolčenje tačaka iz DXF (OSNAP)"
+          >
+            IS
           </button>
           {isLayersOpen && (
             <div className="absolute right-0 top-full mt-2 w-64 bg-white/95 backdrop-blur border border-slate-200 rounded-xl shadow-xl p-3 flex flex-col gap-2">
@@ -1284,16 +1558,98 @@ const SketchTab: React.FC<SketchTabProps> = ({
         </div>
       </div>
 
+      {/* IS / OSNAP Floating Panel */}
+      {isStakeoutPickMode && (
+        <div className="absolute top-[calc(5.5rem+env(safe-area-inset-top,0px))] left-4 z-20 md:top-4 w-[min(calc(100vw-6rem),18rem)] bg-white/95 backdrop-blur border border-slate-200 rounded-xl shadow-xl p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold text-slate-800">IS · OSNAP odabir (DXF)</p>
+              <p className="text-[11px] text-slate-500">
+                Sljedeća: <span className="font-bold text-emerald-700">{nextDetailLabel}</span>
+                <span className="mx-1.5 opacity-40">|</span>
+                Ukupno: <span className="font-bold text-slate-700">{points.length}</span>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIsStakeoutPickMode(false);
+                setHoveredSnap(null);
+              }}
+              className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              title="Zatvori IS"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {(['endpoint', 'midpoint', 'center'] as OsnapType[]).map((key) => {
+              const active = osnapSettings[key];
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() =>
+                    setOsnapSettings((prev) => ({ ...prev, [key]: !prev[key] }))
+                  }
+                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                    active
+                      ? key === 'midpoint'
+                        ? 'bg-amber-50 border-amber-300 text-amber-800'
+                        : key === 'center'
+                          ? 'bg-cyan-50 border-cyan-300 text-cyan-800'
+                          : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                      : 'bg-white border-slate-200 text-slate-400'
+                  }`}
+                >
+                  {OSNAP_LABELS[key]}
+                </button>
+              );
+            })}
+          </div>
+
+          {!dxfDrawing && (
+            <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5">
+              Uvezite DXF fajl u tabu <b>Ulazni podaci</b> da birate uglove.
+            </p>
+          )}
+
+          {stakeoutFeedback && (
+            <p className="text-[11px] font-medium text-slate-700 bg-slate-100 rounded-lg px-2 py-1">
+              {stakeoutFeedback}
+            </p>
+          )}
+
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <span className="text-[10px] text-slate-400">Povuci za pomjeranje, klikni za tačku</span>
+            {addedStakeoutNumbers.length > 0 && (
+              <button
+                type="button"
+                onClick={handleUndoStakeoutPoint}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors shrink-0"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                Vrati
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Main Sketch Canvas */}
       <div className="flex-1 w-full relative touch-none">
         <canvas 
           ref={canvasRef}
-          className="w-full h-full block cursor-move"
-          onClick={(e) => handleMeasurePick(e.clientX, e.clientY)}
+          className={`w-full h-full block ${isStakeoutPickMode ? 'cursor-crosshair' : 'cursor-move'}`}
+          onClick={(e) => handleCanvasClick(e.clientX, e.clientY)}
           onMouseDown={(e) => onStart(e.clientX, e.clientY, 1)}
           onMouseMove={(e) => onMove(e.clientX, e.clientY, 1)}
           onMouseUp={onEnd}
-          onMouseLeave={onEnd}
+          onMouseLeave={() => {
+            onEnd();
+            setHoveredSnap(null);
+          }}
           onTouchStart={(e) => onStart(e.touches[0].clientX, e.touches[0].clientY, e.touches.length)}
           onTouchMove={(e) => onMove(e.touches[0].clientX, e.touches[0].clientY, e.touches.length)}
           onTouchEnd={onEnd}

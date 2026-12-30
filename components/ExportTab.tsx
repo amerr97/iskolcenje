@@ -565,6 +565,34 @@ const ExportTab: React.FC<ExportTabProps> = ({
     }
   };
 
+  const exportDetailPointsCSV = async () => {
+    if (points.length === 0) return;
+
+    const lines: string[] = [
+      ['Broj tačke', 'Y', 'X'].map(csvCell).join(';'),
+    ];
+    points.forEach((p) => {
+      lines.push(
+        [p.pointNumber, p.y.toFixed(3), p.x.toFixed(3)].map(csvCell).join(';')
+      );
+    });
+
+    const csvContent = `\uFEFF${lines.join('\r\n')}\r\n`;
+    const defaultName = `detaljne_tacke_${station.stationNumber || 'izvoz'}.csv`;
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
+
+    try {
+      await saveBlobWithFilePicker({
+        defaultName,
+        mimeType: 'text/csv',
+        blob,
+      });
+    } catch (error) {
+      console.error('Greška prilikom izvoza detaljnih tačaka:', error);
+      alert('Došlo je do greške prilikom čuvanja CSV fajla.');
+    }
+  };
+
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-8">
@@ -614,6 +642,19 @@ const ExportTab: React.FC<ExportTabProps> = ({
             <div className="text-left">
               <h3 className="font-bold text-slate-800">DXF Skica</h3>
               <p className="text-sm text-slate-500">Izvezi tacke, linije i brojeve tacaka u .dxf formatu</p>
+            </div>
+          </button>
+          <button
+            onClick={exportDetailPointsCSV}
+            disabled={points.length === 0}
+            className="w-full flex items-center gap-4 p-6 bg-white border border-slate-200 rounded-2xl hover:border-indigo-500 hover:shadow-xl hover:shadow-indigo-500/5 transition-all group disabled:opacity-50 disabled:cursor-not-allowed mt-4"
+          >
+            <div className="w-14 h-14 bg-indigo-50 rounded-xl flex items-center justify-center text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white transition-colors">
+              <FileText className="w-7 h-7" />
+            </div>
+            <div className="text-left">
+              <h3 className="font-bold text-slate-800">Detaljne tačke</h3>
+              <p className="text-sm text-slate-500">Izvezi Broj tačke, Y, X u .csv formatu ({points.length})</p>
             </div>
           </button>
         </div>

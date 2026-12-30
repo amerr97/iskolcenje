@@ -119,6 +119,9 @@ const AboutTab: React.FC = () => {
                   <li>
                     <b>Sortiranje:</b> U tabu <b>Elementi iskolcenja</b> dodana je opcija sortiranja po <b>Hz-I</b> i <b>Duzini [m]</b> (manje → vece i obratno) klikom na zaglavlja kolona.
                   </li>
+                  <li>
+                    <b>Iskolcenje iz DXF-a (bez .txt uvoza):</b> Uvezite <b>DXF</b> crtez → otvorite <b>Skica</b> → kliknite dugme <b>IS</b> (odaberite OSNAP opcije: Kraj/Ugao, Sredina, Centar) i istackajte zeljene tacke (1D, 2D…) → definisite <b>Stanica-Orijentacija</b> → kliknite <b>SRACUNAJ</b> i elementi iskolcenja se automatski izracunaju. U tabu <b>Izvezi</b> postoji i opcija <b>Detaljne tacke</b> za <code>.csv</code> izvoz koordinata (Broj tacke, Y, X).
+                  </li>
                 </ul>
               </div>
 
