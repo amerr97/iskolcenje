@@ -21,6 +21,8 @@
     "capacitor-save-as": "^0.1.9",
     "geotiff": "^3.0.5",
     "html2pdf.js": "^0.13.0",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
     "lucide-react": "^0.562.0",
     "proj4": "^2.20.8",
     "react": "^19.2.3",

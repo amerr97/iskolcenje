@@ -128,6 +128,9 @@ const SketchTab: React.FC<SketchTabProps> = ({
   const xa = parseFloat(station.xa);
   const yb = parseFloat(station.yb);
   const xb = parseFloat(station.xb);
+  const hasTwoPointOrientation = Boolean(station.useTwoPointOrientation);
+  const yc = hasTwoPointOrientation ? parseFloat(station.yc ?? '') : NaN;
+  const xc = hasTwoPointOrientation ? parseFloat(station.xc ?? '') : NaN;
 
   const getBounds = useCallback(() => {
     const allY = [
@@ -135,6 +138,7 @@ const SketchTab: React.FC<SketchTabProps> = ({
       ...(showBaseLayer ? basePoints.map(p => p.y) : []),
       ya,
       yb,
+      yc,
       ...(orthoPhoto ? [orthoPhoto.minY, orthoPhoto.maxY] : []),
       ...(showDxfOverlay && dxfDrawing?.bounds ? [dxfDrawing.bounds.minY, dxfDrawing.bounds.maxY] : []),
     ].filter(v => !isNaN(v)); // Easting
@@ -143,6 +147,7 @@ const SketchTab: React.FC<SketchTabProps> = ({
       ...(showBaseLayer ? basePoints.map(p => p.x) : []),
       xa,
       xb,
+      xc,
       ...(orthoPhoto ? [orthoPhoto.minX, orthoPhoto.maxX] : []),
       ...(showDxfOverlay && dxfDrawing?.bounds ? [dxfDrawing.bounds.minX, dxfDrawing.bounds.maxX] : []),
     ].filter(v => !isNaN(v)); // Northing
@@ -155,7 +160,7 @@ const SketchTab: React.FC<SketchTabProps> = ({
       minX: Math.min(...allX),
       maxX: Math.max(...allX),
     };
-  }, [points, basePoints, showBaseLayer, ya, xa, yb, xb, orthoPhoto, showDxfOverlay, dxfDrawing]);
+  }, [points, basePoints, showBaseLayer, ya, xa, yb, xb, yc, xc, orthoPhoto, showDxfOverlay, dxfDrawing]);
 
   useEffect(() => {
     if (basePoints.length > 0) {
@@ -169,6 +174,7 @@ const SketchTab: React.FC<SketchTabProps> = ({
       (showBaseLayer ? basePoints.length : 0) +
       (!isNaN(ya) && !isNaN(xa) ? 1 : 0) +
       (!isNaN(yb) && !isNaN(xb) ? 1 : 0) +
+      (!isNaN(yc) && !isNaN(xc) ? 1 : 0) +
       (orthoPhoto ? 1 : 0) +
       (showDxfOverlay && dxfDrawing?.bounds ? 1 : 0);
 
@@ -177,7 +183,7 @@ const SketchTab: React.FC<SketchTabProps> = ({
       setZoom(1);
     }
     previousVisibleDataCount.current = visibleDataCount;
-  }, [points.length, basePoints.length, showBaseLayer, ya, xa, yb, xb, orthoPhoto, showDxfOverlay, dxfDrawing]);
+  }, [points.length, basePoints.length, showBaseLayer, ya, xa, yb, xb, yc, xc, orthoPhoto, showDxfOverlay, dxfDrawing]);
 
   useEffect(() => {
     if (!dxfDrawing) {
@@ -864,11 +870,25 @@ const SketchTab: React.FC<SketchTabProps> = ({
       const start = toScreen(ya, xa);
       const end = toScreen(yb, xb);
       ctx.strokeStyle = RED_COLOR;
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 1.25;
       ctx.beginPath();
       ctx.moveTo(start.x, start.y);
       ctx.lineTo(end.x, end.y);
       ctx.stroke();
+    }
+
+    if (!isNaN(ya) && !isNaN(xa) && !isNaN(yc) && !isNaN(xc)) {
+      const start = toScreen(ya, xa);
+      const end = toScreen(yc, xc);
+      ctx.save();
+      ctx.strokeStyle = RED_COLOR;
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // 2. Draw Points (Fixed pixel size)
@@ -940,13 +960,22 @@ const SketchTab: React.FC<SketchTabProps> = ({
     // 3. Draw Markers (Fixed pixel size squares)
     const markerSize = 6;
 
-    // Orientation (B)
+    // Orientation 1 (B)
     if (!isNaN(yb) && !isNaN(xb)) {
       const pos = toScreen(yb, xb);
       ctx.fillStyle = RED_COLOR;
       ctx.fillRect(pos.x - markerSize/2, pos.y - markerSize/2, markerSize, markerSize);
       ctx.fillStyle = RED_COLOR;
       ctx.fillText(station.orientationNumber || 'O', pos.x + markerSize, pos.y - markerSize/2);
+    }
+
+    // Orientation 2 (C)
+    if (!isNaN(yc) && !isNaN(xc)) {
+      const pos = toScreen(yc, xc);
+      ctx.fillStyle = RED_COLOR;
+      ctx.fillRect(pos.x - markerSize/2, pos.y - markerSize/2, markerSize, markerSize);
+      ctx.fillStyle = RED_COLOR;
+      ctx.fillText(station.orientationNumber2 || 'O2', pos.x + markerSize, pos.y - markerSize/2);
     }
 
     // Station (A)
@@ -968,7 +997,7 @@ const SketchTab: React.FC<SketchTabProps> = ({
       drawMeasureSnapMarker(measurePointB, 'B');
     }
 
-  }, [points, basePoints, station, offset, zoom, getBounds, ya, xa, yb, xb, orthoPhoto, tileSource, tileFiles, mbtilesSource, getMbtilesTile, showOrthoPhoto, requestOrthoTiles, tileVersion, showGoogleSatellite, showOrtofoto26, pointColor, pointSize, showBaseLayer, basePointColor, measurePointA, measurePointB, dxfDrawing, showDxfOverlay, dxfLayerVisibility]);
+  }, [points, basePoints, station, offset, zoom, getBounds, ya, xa, yb, xb, yc, xc, orthoPhoto, tileSource, tileFiles, mbtilesSource, getMbtilesTile, showOrthoPhoto, requestOrthoTiles, tileVersion, showGoogleSatellite, showOrtofoto26, pointColor, pointSize, showBaseLayer, basePointColor, measurePointA, measurePointB, dxfDrawing, showDxfOverlay, dxfLayerVisibility]);
 
   useEffect(() => {
     draw();

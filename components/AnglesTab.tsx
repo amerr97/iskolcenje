@@ -8,11 +8,21 @@ interface AnglesTabProps {
   station: StationData;
   dirUgaoSO: number | null;
   distSO: number | null;
+  dirUgaoSO2?: number | null;
+  distSO2?: number | null;
   directionsToPoints: DirectionData[];
 }
 
-const AnglesTab: React.FC<AnglesTabProps> = ({ station, dirUgaoSO, distSO, directionsToPoints }) => {
+const AnglesTab: React.FC<AnglesTabProps> = ({
+  station,
+  dirUgaoSO,
+  distSO,
+  dirUgaoSO2 = null,
+  distSO2 = null,
+  directionsToPoints,
+}) => {
   const isReady = dirUgaoSO !== null && distSO !== null;
+  const hasSecondOrientation = Boolean(station.useTwoPointOrientation && dirUgaoSO2 !== null && distSO2 !== null);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
@@ -28,26 +38,52 @@ const AnglesTab: React.FC<AnglesTabProps> = ({ station, dirUgaoSO, distSO, direc
           </div>
         ) : (
           <div className="space-y-6">
-            <div className="bg-indigo-600 rounded-2xl p-6 text-white shadow-xl shadow-indigo-200">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div>
-                  <p className="text-indigo-100 text-xs font-bold uppercase tracking-widest mb-1">Bazni Direkcioni Ugao (v<sub>AB</sub>)</p>
-                  <p className="text-3xl font-bold font-mono tracking-tight">
-                    {formatDMS(radiansToDMS(dirUgaoSO!))}
-                  </p>
-                  <p className="mt-2 text-indigo-200 text-sm flex items-center gap-1">
-                    Sa: <span className="font-bold text-white">{station.stationNumber || 'A'}</span> na 
-                    <span className="font-bold text-white">{station.orientationNumber || 'B'}</span>
-                  </p>
-                </div>
-                <div className="h-px md:h-12 md:w-px bg-white/20"></div>
-                <div>
-                  <p className="text-indigo-100 text-xs font-bold uppercase tracking-widest mb-1">Udaljenost (d<sub>AB</sub>)</p>
-                  <p className="text-3xl font-bold font-mono tracking-tight">
-                    {distSO?.toFixed(3)} <span className="text-lg font-medium opacity-70">m</span>
-                  </p>
+            <div className={`grid gap-4 ${hasSecondOrientation ? 'md:grid-cols-2' : ''}`}>
+              <div className="bg-indigo-600 rounded-2xl p-6 text-white shadow-xl shadow-indigo-200">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <p className="text-indigo-100 text-xs font-bold uppercase tracking-widest mb-1">Bazni Direkcioni Ugao 1 (v<sub>AB</sub>)</p>
+                    <p className="text-2xl sm:text-3xl font-bold font-mono tracking-tight whitespace-nowrap">
+                      {formatDMS(radiansToDMS(dirUgaoSO!))}
+                    </p>
+                    <p className="mt-2 text-indigo-200 text-sm flex items-center gap-1">
+                      Sa: <span className="font-bold text-white">{station.stationNumber || 'A'}</span> na 
+                      <span className="font-bold text-white">{station.orientationNumber || 'B'}</span>
+                    </p>
+                  </div>
+                  <div className="h-px sm:h-12 sm:w-px bg-white/20"></div>
+                  <div>
+                    <p className="text-indigo-100 text-xs font-bold uppercase tracking-widest mb-1">Udaljenost (d<sub>AB</sub>)</p>
+                    <p className="text-2xl sm:text-3xl font-bold font-mono tracking-tight whitespace-nowrap">
+                      {distSO?.toFixed(3)} <span className="text-lg font-medium opacity-70">m</span>
+                    </p>
+                  </div>
                 </div>
               </div>
+
+              {hasSecondOrientation && (
+                <div className="bg-slate-700 rounded-2xl p-6 text-white shadow-xl shadow-slate-200">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                      <p className="text-slate-300 text-xs font-bold uppercase tracking-widest mb-1">Bazni Direkcioni Ugao 2 (v<sub>AC</sub>)</p>
+                      <p className="text-2xl sm:text-3xl font-bold font-mono tracking-tight whitespace-nowrap">
+                        {formatDMS(radiansToDMS(dirUgaoSO2!))}
+                      </p>
+                      <p className="mt-2 text-slate-300 text-sm flex items-center gap-1">
+                        Sa: <span className="font-bold text-white">{station.stationNumber || 'A'}</span> na 
+                        <span className="font-bold text-white">{station.orientationNumber2 || 'C'}</span>
+                      </p>
+                    </div>
+                    <div className="h-px sm:h-12 sm:w-px bg-white/20"></div>
+                    <div>
+                      <p className="text-slate-300 text-xs font-bold uppercase tracking-widest mb-1">Udaljenost (d<sub>AC</sub>)</p>
+                      <p className="text-2xl sm:text-3xl font-bold font-mono tracking-tight whitespace-nowrap">
+                        {distSO2?.toFixed(3)} <span className="text-lg font-medium opacity-70">m</span>
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">

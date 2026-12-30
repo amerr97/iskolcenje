@@ -3,11 +3,75 @@ import React from 'react';
 import { DirectionData, PointData, StationData } from '../types';
 import { formatDMS, radiansToDMS, saveBlobWithFilePicker } from '../utils';
 import { Download, FileText, FileDown } from 'lucide-react';
-import html2pdf from 'html2pdf.js';
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
+
+type PdfFontCache = {
+  sansRegular: string;
+  sansBold: string;
+  monoRegular: string;
+};
+
+let pdfFontCachePromise: Promise<PdfFontCache | null> | null = null;
+
+const arrayBufferToBase64 = (buffer: ArrayBuffer): string => {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+};
+
+const loadPdfFonts = (): Promise<PdfFontCache | null> => {
+  if (!pdfFontCachePromise) {
+    pdfFontCachePromise = (async () => {
+      try {
+        const [sansRes, sansBoldRes, monoRes] = await Promise.all([
+          fetch('./fonts/DejaVuSans.ttf'),
+          fetch('./fonts/DejaVuSans-Bold.ttf'),
+          fetch('./fonts/DejaVuSansMono.ttf'),
+        ]);
+        if (!sansRes.ok || !sansBoldRes.ok || !monoRes.ok) {
+          return null;
+        }
+        const [sansBuf, sansBoldBuf, monoBuf] = await Promise.all([
+          sansRes.arrayBuffer(),
+          sansBoldRes.arrayBuffer(),
+          monoRes.arrayBuffer(),
+        ]);
+        return {
+          sansRegular: arrayBufferToBase64(sansBuf),
+          sansBold: arrayBufferToBase64(sansBoldBuf),
+          monoRegular: arrayBufferToBase64(monoBuf),
+        };
+      } catch (error) {
+        console.warn('Ne mogu učitati PDF Unicode fontove, koristim podrazumijevane:', error);
+        return null;
+      }
+    })();
+  }
+  return pdfFontCachePromise;
+};
+
+const toPdfSafeAscii = (text: string): string =>
+  text
+    .replace(/č|ć/g, 'c')
+    .replace(/Č|Ć/g, 'C')
+    .replace(/đ/g, 'dj')
+    .replace(/Đ/g, 'Dj')
+    .replace(/š/g, 's')
+    .replace(/Š/g, 'S')
+    .replace(/ž/g, 'z')
+    .replace(/Ž/g, 'Z');
 
 interface ExportTabProps {
   station: StationData;
   dirUgaoSO: number | null;
+  distSO?: number | null;
+  dirUgaoSO2?: number | null;
+  distSO2?: number | null;
   directionsToPoints: DirectionData[];
   points: PointData[];
 }
@@ -42,6 +106,9 @@ const buildDxf = (points: PointData[], station: StationData): string => {
   const xa = parseFloat(station.xa);
   const yb = parseFloat(station.yb);
   const xb = parseFloat(station.xb);
+  const hasTwoPointOrientation = Boolean(station.useTwoPointOrientation);
+  const yc = hasTwoPointOrientation ? parseFloat(station.yc ?? '') : NaN;
+  const xc = hasTwoPointOrientation ? parseFloat(station.xc ?? '') : NaN;
 
   const dxfPoints: DxfPoint[] = points.map((p) => ({
     label: p.pointNumber,
@@ -55,10 +122,14 @@ const buildDxf = (points: PointData[], station: StationData): string => {
   const orientationPoint: DxfPoint | null = !isNaN(yb) && !isNaN(xb)
     ? { label: station.orientationNumber || 'O', y: yb, x: xb, z: 0 }
     : null;
+  const orientationPoint2: DxfPoint | null = !isNaN(yc) && !isNaN(xc)
+    ? { label: station.orientationNumber2 || 'O2', y: yc, x: xc, z: 0 }
+    : null;
   const allDrawingPoints = [
     ...dxfPoints,
     ...(stationPoint ? [stationPoint] : []),
     ...(orientationPoint ? [orientationPoint] : []),
+    ...(orientationPoint2 ? [orientationPoint2] : []),
   ];
 
   const allY = allDrawingPoints.map((p) => p.y).filter((v) => !isNaN(v));
@@ -107,6 +178,16 @@ const buildDxf = (points: PointData[], station: StationData): string => {
     dxf += dxfPair(21, formatDxfNumber(xb));
     dxf += dxfPair(31, 0);
   }
+  if (!isNaN(ya) && !isNaN(xa) && !isNaN(yc) && !isNaN(xc)) {
+    dxf += dxfPair(0, 'LINE');
+    dxf += dxfPair(8, DXF_LAYERS.lines);
+    dxf += dxfPair(10, formatDxfNumber(ya));
+    dxf += dxfPair(20, formatDxfNumber(xa));
+    dxf += dxfPair(30, 0);
+    dxf += dxfPair(11, formatDxfNumber(yc));
+    dxf += dxfPair(21, formatDxfNumber(xc));
+    dxf += dxfPair(31, 0);
+  }
 
   const addPoint = (p: DxfPoint) => {
     dxf += dxfPair(0, 'POINT');
@@ -136,6 +217,10 @@ const buildDxf = (points: PointData[], station: StationData): string => {
     addPoint(orientationPoint);
     addText(orientationPoint, textOffset, -textOffset * 0.5);
   }
+  if (orientationPoint2) {
+    addPoint(orientationPoint2);
+    addText(orientationPoint2, textOffset, -textOffset * 0.5);
+  }
   if (stationPoint) {
     addPoint(stationPoint);
     addText(stationPoint, textOffset, -textOffset * 0.5);
@@ -146,35 +231,121 @@ const buildDxf = (points: PointData[], station: StationData): string => {
   return dxf;
 };
 
-const getStakeoutRows = (directionsToPoints: DirectionData[], dirUgaoSO: number) => {
+const normalizeAngle = (rad: number): number => {
+  let normalized = rad % (2 * Math.PI);
+  if (normalized < 0) normalized += 2 * Math.PI;
+  return normalized;
+};
+
+const csvCell = (value: string | number): string => {
+  const str = String(value);
+  if (/[;"\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+};
+
+const getStakeoutRows = (
+  directionsToPoints: DirectionData[],
+  dirUgaoSO: number,
+  dirUgaoSO2: number | null
+) => {
   return directionsToPoints
     .map((direction) => {
-      let hzRad = direction.directionAngle - dirUgaoSO;
-      if (hzRad < 0) hzRad += 2 * Math.PI;
-
-      let hz2Rad = hzRad + Math.PI;
-      if (hz2Rad >= 2 * Math.PI) hz2Rad -= 2 * Math.PI;
+      const hzRad = normalizeAngle(direction.directionAngle - dirUgaoSO);
+      const hz2Rad = normalizeAngle(hzRad + Math.PI);
+      const hzOrient2Rad = dirUgaoSO2 !== null
+        ? normalizeAngle(direction.directionAngle - dirUgaoSO2)
+        : null;
+      const hzOrient2Face2Rad = hzOrient2Rad !== null
+        ? normalizeAngle(hzOrient2Rad + Math.PI)
+        : null;
 
       return {
         ...direction,
         hzRad,
         hz2Rad,
+        hzOrient2Rad,
+        hzOrient2Face2Rad,
       };
     })
     .sort((a, b) => a.hzRad - b.hzRad);
 };
 
-const ExportTab: React.FC<ExportTabProps> = ({ station, dirUgaoSO, directionsToPoints, points }) => {
+const ExportTab: React.FC<ExportTabProps> = ({
+  station,
+  dirUgaoSO,
+  distSO = null,
+  dirUgaoSO2 = null,
+  distSO2 = null,
+  directionsToPoints,
+  points,
+}) => {
+  const hasSecondOrientation = Boolean(station.useTwoPointOrientation && dirUgaoSO2 !== null);
+  const stationLabel = station.stationNumber || 'A';
+  const orient1Label = station.orientationNumber || 'B';
+  const orient2Label = station.orientationNumber2 || 'C';
+
   const exportCSV = async () => {
     if (dirUgaoSO === null || directionsToPoints.length === 0) return;
 
-    let csvContent = `Iskolcenje ${station.stationNumber || 'A'} Orijentacija ${station.orientationNumber || 'B'}\n`;
-    csvContent += `Tacka,Hz (I polugirus),Hz-II (II polug.),Dužina [m]\n`;
+    const rows = getStakeoutRows(directionsToPoints, dirUgaoSO, hasSecondOrientation ? dirUgaoSO2 : null);
+    const lines: string[] = [];
 
-    getStakeoutRows(directionsToPoints, dirUgaoSO).forEach(d => {
-      csvContent += `${d.pointNumber},"${formatDMS(radiansToDMS(d.hzRad))}","${formatDMS(radiansToDMS(d.hz2Rad))}",${d.distance.toFixed(3)}\n`;
-    });
+    if (hasSecondOrientation) {
+      lines.push(
+        [
+          `Iskolčenje ${stationLabel}`,
+          `O1: ${orient1Label}`,
+          `O2: ${orient2Label}`,
+        ].map(csvCell).join(';')
+      );
+      lines.push(
+        [
+          'Tačka',
+          `Hz-I (${orient1Label})`,
+          `Hz-II (${orient1Label})`,
+          `Hz-I (${orient2Label})`,
+          `Hz-II (${orient2Label})`,
+          'Dužina [m]',
+        ].map(csvCell).join(';')
+      );
+      rows.forEach((d) => {
+        lines.push(
+          [
+            d.pointNumber,
+            formatDMS(radiansToDMS(d.hzRad)),
+            formatDMS(radiansToDMS(d.hz2Rad)),
+            d.hzOrient2Rad !== null ? formatDMS(radiansToDMS(d.hzOrient2Rad)) : '',
+            d.hzOrient2Face2Rad !== null ? formatDMS(radiansToDMS(d.hzOrient2Face2Rad)) : '',
+            d.distance.toFixed(3),
+          ].map(csvCell).join(';')
+        );
+      });
+    } else {
+      lines.push(
+        [
+          `Iskolčenje ${stationLabel}`,
+          `Orijentacija ${orient1Label}`,
+        ].map(csvCell).join(';')
+      );
+      lines.push(
+        ['Tačka', 'Hz-I', 'Hz-II', 'Dužina [m]'].map(csvCell).join(';')
+      );
+      rows.forEach((d) => {
+        lines.push(
+          [
+            d.pointNumber,
+            formatDMS(radiansToDMS(d.hzRad)),
+            formatDMS(radiansToDMS(d.hz2Rad)),
+            d.distance.toFixed(3),
+          ].map(csvCell).join(';')
+        );
+      });
+    }
 
+    // UTF-8 BOM + CRLF + ';' delimiter ensure clean Excel import with Bosnian characters and degree symbol.
+    const csvContent = `\uFEFF${lines.join('\r\n')}\r\n`;
     const defaultName = `elementi_iskolcenja_${station.stationNumber || 'izvoz'}.csv`;
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
 
@@ -193,57 +364,177 @@ const ExportTab: React.FC<ExportTabProps> = ({ station, dirUgaoSO, directionsToP
   const exportPDF = async () => {
     if (dirUgaoSO === null || directionsToPoints.length === 0) return;
 
-    // Generisanje HTML sadržaja za PDF
-    let htmlContent = `
-      <h1 style="text-align: center;">Iskolcenje ${station.stationNumber || 'A'} Orijentacija ${station.orientationNumber || 'B'}</h1>
-      <table style="width:100%; border-collapse: collapse; margin-top: 20px;">
-        <thead>
-          <tr style="background-color: #f2f2f2;">
-            <th style="border: 1px solid #ddd; padding: 8px; text-align: left;">Tačka</th>
-            <th style="border: 1px solid #ddd; padding: 8px; text-align: center;">Hz-I</th>
-            <th style="border: 1px solid #ddd; padding: 8px; text-align: center;">Hz-II</th>
-            <th style="border: 1px solid #ddd; padding: 8px; text-align: right;">Dužina [m]</th>
-          </tr>
-        </thead>
-        <tbody>
-    `;
-
-    getStakeoutRows(directionsToPoints, dirUgaoSO).forEach(d => {
-      htmlContent += `
-        <tr>
-          <td style="border: 1px solid #ddd; padding: 8px; text-align: left;">${d.pointNumber}</td>
-          <td style="border: 1px solid #ddd; padding: 8px; text-align: center;">${formatDMS(radiansToDMS(d.hzRad))}</td>
-          <td style="border: 1px solid #ddd; padding: 8px; text-align: center;">${formatDMS(radiansToDMS(d.hz2Rad))}</td>
-          <td style="border: 1px solid #ddd; padding: 8px; text-align: right;">${d.distance.toFixed(3)}</td>
-        </tr>
-      `;
-    });
-
-    htmlContent += `
-        </tbody>
-      </table>
-    `;
-
+    const rows = getStakeoutRows(directionsToPoints, dirUgaoSO, hasSecondOrientation ? dirUgaoSO2 : null);
     const defaultName = `elementi_iskolcenja_${station.stationNumber || 'izvoz'}.pdf`;
 
     try {
-      const opt = {
-        margin: 1,
-        filename: defaultName,
-        image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2 },
-        jsPDF: { unit: 'in', format: 'letter', orientation: 'portrait' }
-      };
-
-      const pdfBlob = await new Promise<Blob>((resolve, reject) => {
-        html2pdf()
-          .from(htmlContent)
-          .set(opt)
-          .outputPdf('blob')
-          .then((blob: Blob) => resolve(blob))
-          .catch(reject);
+      const fonts = await loadPdfFonts();
+      const doc = new jsPDF({
+        orientation: hasSecondOrientation ? 'landscape' : 'portrait',
+        unit: 'mm',
+        format: 'a4',
       });
 
+      const useUnicode = Boolean(fonts);
+      if (fonts) {
+        doc.addFileToVFS('DejaVuSans.ttf', fonts.sansRegular);
+        doc.addFont('DejaVuSans.ttf', 'DejaVuSans', 'normal');
+        doc.addFileToVFS('DejaVuSans-Bold.ttf', fonts.sansBold);
+        doc.addFont('DejaVuSans-Bold.ttf', 'DejaVuSans', 'bold');
+        doc.addFileToVFS('DejaVuSansMono.ttf', fonts.monoRegular);
+        doc.addFont('DejaVuSansMono.ttf', 'DejaVuSansMono', 'normal');
+      }
+
+      const sansFont = useUnicode ? 'DejaVuSans' : 'helvetica';
+      const monoFont = useUnicode ? 'DejaVuSansMono' : 'courier';
+      const t = (text: string) => (useUnicode ? text : toPdfSafeAscii(text));
+
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const titleText = hasSecondOrientation
+        ? t(`Iskolčenje ${stationLabel}  |  O1: ${orient1Label}  |  O2: ${orient2Label}`)
+        : t(`Iskolčenje ${stationLabel}  |  Orijentacija: ${orient1Label}`);
+
+      doc.setFont(sansFont, 'bold');
+      doc.setFontSize(14);
+      doc.setTextColor(15, 23, 42);
+      doc.text(titleText, pageWidth / 2, 16, { align: 'center' });
+
+      const subtitleParts: string[] = [];
+      if (distSO !== null) {
+        subtitleParts.push(
+          t(`${hasSecondOrientation ? `${orient1Label}: ` : ''}d = ${distSO.toFixed(3)} m`)
+        );
+      }
+      if (hasSecondOrientation && distSO2 !== null) {
+        subtitleParts.push(t(`${orient2Label}: d = ${distSO2.toFixed(3)} m`));
+      }
+      if (subtitleParts.length > 0) {
+        doc.setFont(sansFont, 'normal');
+        doc.setFontSize(9.5);
+        doc.setTextColor(100, 116, 139);
+        doc.text(subtitleParts.join('   |   '), pageWidth / 2, 22, { align: 'center' });
+      }
+
+      const headRow = hasSecondOrientation
+        ? [
+            t('Tačka'),
+            t(`Hz-I (${orient1Label})`),
+            t(`Hz-II (${orient1Label})`),
+            t(`Hz-I (${orient2Label})`),
+            t(`Hz-II (${orient2Label})`),
+            t('Dužina [m]'),
+          ]
+        : [t('Tačka'), 'Hz-I', 'Hz-II', t('Dužina [m]')];
+
+      const rowFlags = rows.map((d) => {
+        const exceedsO1 = distSO !== null && d.distance > distSO;
+        const exceedsO2 = hasSecondOrientation && distSO2 !== null && d.distance > distSO2;
+        const exceedsAll = hasSecondOrientation ? exceedsO1 && exceedsO2 : exceedsO1;
+        return { exceedsO1, exceedsO2, exceedsAll };
+      });
+
+      const bodyRows = rows.map((d) => {
+        const distText = d.distance.toFixed(3);
+        if (hasSecondOrientation) {
+          return [
+            t(d.pointNumber),
+            formatDMS(radiansToDMS(d.hzRad)),
+            formatDMS(radiansToDMS(d.hz2Rad)),
+            d.hzOrient2Rad !== null ? formatDMS(radiansToDMS(d.hzOrient2Rad)) : '-',
+            d.hzOrient2Face2Rad !== null ? formatDMS(radiansToDMS(d.hzOrient2Face2Rad)) : '-',
+            distText,
+          ];
+        }
+        return [
+          t(d.pointNumber),
+          formatDMS(radiansToDMS(d.hzRad)),
+          formatDMS(radiansToDMS(d.hz2Rad)),
+          distText,
+        ];
+      });
+
+      const lastColIndex = headRow.length - 1;
+
+      autoTable(doc, {
+        startY: subtitleParts.length > 0 ? 28 : 24,
+        head: [headRow],
+        body: bodyRows,
+        theme: 'grid',
+        margin: { left: 12, right: 12, bottom: 16 },
+        styles: {
+          font: sansFont,
+          fontSize: hasSecondOrientation ? 9 : 10,
+          cellPadding: { top: 2.8, bottom: 2.8, left: 3, right: 3 },
+          lineColor: [203, 213, 225],
+          lineWidth: 0.2,
+          textColor: [15, 23, 42],
+          valign: 'middle',
+        },
+        headStyles: {
+          font: sansFont,
+          fontStyle: 'bold',
+          fillColor: [241, 245, 249],
+          textColor: [51, 65, 85],
+          halign: 'center',
+        },
+        alternateRowStyles: {
+          fillColor: [248, 250, 252],
+        },
+        columnStyles: hasSecondOrientation
+          ? {
+              0: { halign: 'left', font: sansFont, fontStyle: 'bold' },
+              1: { halign: 'center', font: monoFont, fontStyle: 'normal' },
+              2: { halign: 'center', font: monoFont, fontStyle: 'normal' },
+              3: { halign: 'center', font: monoFont, fontStyle: 'normal' },
+              4: { halign: 'center', font: monoFont, fontStyle: 'normal' },
+              5: { halign: 'right', font: monoFont, fontStyle: 'normal' },
+            }
+          : {
+              0: { halign: 'left', font: sansFont, fontStyle: 'bold' },
+              1: { halign: 'center', font: monoFont, fontStyle: 'normal' },
+              2: { halign: 'center', font: monoFont, fontStyle: 'normal' },
+              3: { halign: 'right', font: monoFont, fontStyle: 'normal' },
+            },
+        didParseCell: (data) => {
+          if (data.section === 'head') {
+            if (data.column.index === 0) data.cell.styles.halign = 'left';
+            else if (data.column.index === lastColIndex) data.cell.styles.halign = 'right';
+            else data.cell.styles.halign = 'center';
+            return;
+          }
+          if (data.section !== 'body') return;
+
+          const flags = rowFlags[data.row.index];
+          if (!flags) return;
+
+          const isRed =
+            (data.column.index === 0 && flags.exceedsAll) ||
+            (data.column.index === lastColIndex && flags.exceedsAll) ||
+            ((data.column.index === 1 || data.column.index === 2) && flags.exceedsO1) ||
+            (hasSecondOrientation && (data.column.index === 3 || data.column.index === 4) && flags.exceedsO2);
+
+          if (isRed) {
+            data.cell.styles.fillColor = [254, 242, 242];
+            data.cell.styles.textColor = [153, 27, 27];
+          }
+        },
+        didDrawPage: (data) => {
+          const totalPages = doc.getNumberOfPages();
+          const pageHeight = doc.internal.pageSize.getHeight();
+          doc.setFont(sansFont, 'normal');
+          doc.setFontSize(8);
+          doc.setTextColor(148, 163, 184);
+          doc.text(t('E iskolčenje'), data.settings.margin.left, pageHeight - 8);
+          doc.text(
+            `${data.pageNumber} / ${totalPages}`,
+            pageWidth - data.settings.margin.right,
+            pageHeight - 8,
+            { align: 'right' }
+          );
+        },
+      });
+
+      const pdfBlob = doc.output('blob');
       await saveBlobWithFilePicker({
         defaultName,
         mimeType: 'application/pdf',

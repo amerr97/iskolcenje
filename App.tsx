@@ -453,11 +453,17 @@ const App: React.FC = () => {
     ya: '',
     xa: '',
     yb: '',
-    xb: ''
+    xb: '',
+    useTwoPointOrientation: false,
+    orientationNumber2: '',
+    yc: '',
+    xc: ''
   });
 
   const [dirUgaoSO, setDirUgaoSO] = useState<number | null>(null);
   const [distSO, setDistSO] = useState<number | null>(null);
+  const [dirUgaoSO2, setDirUgaoSO2] = useState<number | null>(null);
+  const [distSO2, setDistSO2] = useState<number | null>(null);
   const [orthoPhoto, setOrthoPhoto] = useState<OrthoPhotoData | null>(null);
   const [orthoPhotoFile, setOrthoPhotoFile] = useState<File | null>(null);
   const [orthoWorldFile, setOrthoWorldFile] = useState<File | null>(null);
@@ -483,6 +489,8 @@ const App: React.FC = () => {
     station,
     dirUgaoSO,
     distSO,
+    dirUgaoSO2,
+    distSO2,
     orthoPhoto,
     showOrthoPhoto,
     tileSource,
@@ -517,10 +525,16 @@ const App: React.FC = () => {
       ya: '',
       xa: '',
       yb: '',
-      xb: ''
+      xb: '',
+      useTwoPointOrientation: false,
+      orientationNumber2: '',
+      yc: '',
+      xc: ''
     });
     setDirUgaoSO(state.dirUgaoSO ?? null);
     setDistSO(state.distSO ?? null);
+    setDirUgaoSO2(state.dirUgaoSO2 ?? null);
+    setDistSO2(state.distSO2 ?? null);
     setOrthoPhoto(state.orthoPhoto ?? null);
     setShowOrthoPhoto(state.showOrthoPhoto ?? true);
     setTileSource(state.tileSource ?? null);
@@ -578,10 +592,16 @@ const App: React.FC = () => {
       ya: '',
       xa: '',
       yb: '',
-      xb: ''
+      xb: '',
+      useTwoPointOrientation: false,
+      orientationNumber2: '',
+      yc: '',
+      xc: ''
     },
     dirUgaoSO: null,
     distSO: null,
+    dirUgaoSO2: null,
+    distSO2: null,
     orthoPhoto: null,
     showOrthoPhoto: true,
     tileSource: null,
@@ -661,6 +681,8 @@ const App: React.FC = () => {
     station,
     dirUgaoSO,
     distSO,
+    dirUgaoSO2,
+    distSO2,
     orthoPhoto,
     showOrthoPhoto,
     tileSource,
@@ -1166,9 +1188,11 @@ const App: React.FC = () => {
                 station={station} 
                 setStation={setStation} 
                 basePoints={basePoints}
-                onCalculate={(angle, dist) => {
+                onCalculate={(angle, dist, angle2, dist2) => {
                   setDirUgaoSO(angle);
                   setDistSO(dist);
+                  setDirUgaoSO2(angle2);
+                  setDistSO2(dist2);
                 }}
               />
             )}
@@ -1176,7 +1200,9 @@ const App: React.FC = () => {
               <AnglesTab 
                 station={station} 
                 dirUgaoSO={dirUgaoSO} 
-                distSO={distSO} 
+                distSO={distSO}
+                dirUgaoSO2={dirUgaoSO2}
+                distSO2={distSO2}
                 directionsToPoints={directionsToPoints}
               />
             )}
@@ -1184,6 +1210,9 @@ const App: React.FC = () => {
               <ElementsTab 
                 station={station}
                 dirUgaoSO={dirUgaoSO}
+                distSO={distSO}
+                dirUgaoSO2={dirUgaoSO2}
+                distSO2={distSO2}
                 directionsToPoints={directionsToPoints}
               />
             )}
@@ -1208,6 +1237,9 @@ const App: React.FC = () => {
               <ExportTab 
                 station={station}
                 dirUgaoSO={dirUgaoSO}
+                distSO={distSO}
+                dirUgaoSO2={dirUgaoSO2}
+                distSO2={distSO2}
                 directionsToPoints={directionsToPoints}
                 points={points}
               />

@@ -69,6 +69,10 @@ export interface StationData {
   xa: string;
   yb: string;
   xb: string;
+  useTwoPointOrientation?: boolean;
+  orientationNumber2?: string;
+  yc?: string;
+  xc?: string;
 }
 
 export interface JobStateData {
@@ -83,6 +87,8 @@ export interface JobStateData {
   station: StationData;
   dirUgaoSO: number | null;
   distSO: number | null;
+  dirUgaoSO2?: number | null;
+  distSO2?: number | null;
   orthoPhoto: OrthoPhotoData | null;
   showOrthoPhoto: boolean;
   tileSource: TileSourceData | null;

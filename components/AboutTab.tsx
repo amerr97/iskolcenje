@@ -107,6 +107,21 @@ const AboutTab: React.FC = () => {
                 </div>
               </div>
 
+              <div className="rounded-xl border border-indigo-100 bg-indigo-50/80 p-5 text-sm space-y-2">
+                <p className="font-bold text-slate-800">Nove mogucnosti</p>
+                <ul className="list-disc pl-5 space-y-1.5 text-slate-700 leading-relaxed">
+                  <li>
+                    <b>Orijentacija sa 2 tacke:</b> U tabu <b>Stanica-Orijentacija</b> moguce je ukljuciti unos druge orijentacione tacke (C), uz prikaz pravca na skici i izvoz za obje orijentacije.
+                  </li>
+                  <li>
+                    <b>Oznacavanje udaljenosti crvenom bojom:</b> U tabu <b>Elementi iskolcenja</b> (i u PDF izvozu) celije za orijentaciju se markiraju blago crvenom bojom ako je udaljenost do detaljne tacke veca od udaljenosti izmedju stanice i te orijentacione tacke.
+                  </li>
+                  <li>
+                    <b>Sortiranje:</b> U tabu <b>Elementi iskolcenja</b> dodana je opcija sortiranja po <b>Hz-I</b> i <b>Duzini [m]</b> (manje → vece i obratno) klikom na zaglavlja kolona.
+                  </li>
+                </ul>
+              </div>
+
               <div className="pt-8 border-t border-slate-100 flex flex-col items-center space-y-6">
                 <div className="bg-slate-900 text-white px-6 py-4 rounded-2xl flex items-center gap-8 shadow-xl">
                   <div className="flex items-center gap-3">
@@ -121,7 +136,7 @@ const AboutTab: React.FC = () => {
                     <Calendar className="w-5 h-5 text-indigo-400" />
                     <div>
                       <p className="text-[10px] text-slate-400 uppercase font-bold tracking-widest leading-none mb-1">Datum</p>
-                      <p className="font-bold text-sm">Maj 2026</p>
+                      <p className="font-bold text-sm">Decembar 2026</p>
                     </div>
                   </div>
                 </div>
